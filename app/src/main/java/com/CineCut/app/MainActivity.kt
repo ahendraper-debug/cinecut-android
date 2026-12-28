@@ -593,14 +593,30 @@ private fun exportSegment(
 
     val videoEffects = mutableListOf<Effect>()
     if (filter != CinematicFilter.NORMAL) {
-        videoEffects.add(Contrast(filter.contrast))
-        videoEffects.add(
-            RgbAdjustment.Builder()
-                .setRedScale(filter.r)
-                .setGreenScale(filter.g)
-                .setBlueScale(filter.b)
-                .build()
+        // Gunakan matriks warna 4x4 yang IDENTIK dengan preview di layar
+        val satMatrix = ColorMatrix().apply { setSaturation(filter.saturation) }
+        val c = 1f + filter.contrast
+        val t = (1f - c) * 0.5f // Skala 0..1 untuk OpenGL shader
+        val tintMatrix = ColorMatrix(
+            floatArrayOf(
+                filter.r * c, 0f, 0f, 0f, t,
+                0f, filter.g * c, 0f, 0f, t,
+                0f, 0f, filter.b * c, 0f, t,
+                0f, 0f, 0f, 1f, 0f
+            )
         )
+        satMatrix.postConcat(tintMatrix)
+        val m = satMatrix.array
+
+        // Konversi ColorMatrix (row-major 4x5) ke OpenGL Matrix 4x4 (column-major)
+        val glMatrix = floatArrayOf(
+            m[0],  m[5],  m[10], m[15],
+            m[1],  m[6],  m[11], m[16],
+            m[2],  m[7],  m[12], m[17],
+            m[4] / 255f, m[9] / 255f, m[14] / 255f, 1f
+        )
+
+        videoEffects.add(androidx.media3.effect.RgbMatrix { _, _ -> glMatrix })
     }
 
     val editedItem = EditedMediaItem.Builder(mediaItem)
@@ -622,7 +638,6 @@ private fun exportSegment(
 
     transformer.start(editedItem, outFile.absolutePath)
 }
-
 private fun saveVideoToGallery(context: android.content.Context, file: File): Boolean {
     return try {
         val values = ContentValues().apply {
